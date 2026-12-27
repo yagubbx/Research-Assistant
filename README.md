@@ -1,59 +1,59 @@
-# VerteX — Async Research Assistant
+# VerteX · AI Research Assistant
 
-Topic 4 of the AI Academy Software Engineering final project. Ask a question, retrieve Wikipedia, arXiv and web-search evidence concurrently, and receive a concise answer with numeric references.
+VerteX searches Wikipedia, arXiv and the web concurrently, then uses a language model to write a short answer with numbered references. You can inspect the sources and see which searches failed.
 
-**Team:** Yaqub Xəlilli (`yagubbx`), Səbuhi Xamiyev (`KhamiyevSebuhi`), Aqil Əsgərov (`agilasgarli-sys`).
+[Try the demo](https://vertex-research-assistant.onrender.com/) · [Technical report](report/report.pdf) · [Slides](presentation/slides.pdf) · [Retrieval benchmark](#retrieval-benchmark)
 
-**Repository:** [yagubbx/Research-Assistant](https://github.com/yagubbx/Research-Assistant).
+Choose **Sample demo** to explore five example questions without an API key. This mode uses simulated sources and answers. For live research, use the [local configuration guide](#live-research).
 
-## launch the presentation UI
+## How it handles unreliable sources
 
-1. Extract the complete ZIP into a writable folder.
-2. Double-click **run_ui.cmd**. The launcher finds Python, creates a local `.venv`, installs pinned dependencies once and opens Streamlit.
-3. Choose **Sample demo (no API key)**, select a question, click **Research**.
+- **One slow source.** The [orchestrator](researcher/core.py) runs searches concurrently with a deadline for each source. A timeout leaves the other results available.
+- **No usable evidence.** If all sources fail, VerteX stops before asking the model to generate an answer.
+- **Missing references.** [Validation](researcher/validation.py) checks citation numbers and sentence coverage. A valid reference number alone cannot establish that the source supports a claim.
 
-For real research, create a Gemini Free Tier key in [Google AI Studio](https://aistudio.google.com/apikey), run **setup_gemini.cmd**, paste the key into its hidden terminal prompt, then select **Live research** in the UI. No paid plan is enabled by the app. Model availability and quota depend on your Google account. `.env` is private and excluded from the ZIP/Git.
+## Run a sample locally
 
-Python 3.12 is recommended. The launcher tries the Windows Python launcher, Python on PATH, then an existing bundled Python runtime when available on this machine. On another computer install Python if none is found. First installation needs internet; subsequent sample demos use the installed local environment. `run_demo.cmd` runs all five samples in the terminal.
-
-Manual UI command (after installing `requirements-ui.txt`):
+Use Python 3.12 in a fresh virtual environment. From the repository root, run:
 
 ```bash
+python -m pip install -r requirements-ui.txt
+python -m researcher ask "photosynthesis" --offline
 python -m streamlit run researcher/web_ui.py --global.developmentMode false --browser.gatherUsageStats false
 ```
 
-New features: malformed upstream JSON recovery, ordered web-provider failover, estimated token sliding-window budget, Streamlit UI and hidden-prompt Gemini setup. See `docs/BONUSES.md` for tests, configuration and limitations. These are bonus candidates, not an awarded +9 score.
+On Windows, [run_ui.cmd](run_ui.cmd) sets up a local environment and starts the interface. See the [Azerbaijani guide](BASLA_AZ.md) for a walkthrough.
 
-## Verified status
+## Retrieval benchmark
 
-- **121 tests pass**, including all **16 unchanged course smoke tests**.
-- **93.85% application coverage**, with a 60% CI threshold.
-- Ruff passes; mypy reports no issues in 18 application files.
-- The supplied AI code and starter tests/data/demo match after normalizing line endings; see artefacts/ai-integrity.json.
-- All five sample questions run end-to-end in explicitly labeled offline mode.
-- Docker build, five-question offline container demo, doctor and container UI HTTP health **passed**; see `artefacts/docker-verification.txt`. Live Gemini research passed on Render (17 September); the supplied PR #1 status showed two successful checks. PR #1 was merged into main at b56bd18. The operator reports Render now deploys main.
+How much time does concurrent retrieval save? It depends on how much of the wait can overlap.
 
-## Quick start — Windows
+| Experiment | Sequential | Concurrent | Speedup |
+| --- | ---: | ---: | ---: |
+| [Simulated requests](artefacts/benchmark.json), three sources, median of three runs | 2.412 s | 0.802 s | 3.01× |
+| [Live Wikipedia and arXiv](artefacts/live-benchmark.json), one run | 19.656 s | 19.288 s | 1.02× |
 
-Install Python **3.12** and open a terminal in this folder. No activation or PowerShell execution-policy change is needed:
-
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.venv\Scripts\python.exe -m researcher demo --offline --no-cache
-```
-
-If your Python command is `python` rather than `py`, use `python -m venv .venv`.
-
-## Quick start — macOS / Linux
+Both experiments use five questions and bypass the cache. Timings cover retrieval only. The simulation assigns 150 ms to each source, while the live run includes network variability and rate limits. One live run is too little evidence to estimate a typical speedup.
 
 ```bash
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python -m researcher demo --offline --no-cache
+python -m researcher benchmark --offline --repeats 3 --output artefacts/benchmark.json
 ```
 
-The following examples assume the virtual environment is activated, or that `python` is replaced with its full environment path.
+## Team
+
+Built for AI Academy’s software engineering course. The team worked together across the implementation, with the following areas of responsibility.
+
+| Contributor | Focus |
+| --- | --- |
+| [Yaqub Xəlilli](https://github.com/yagubbx) | Integration, orchestration, CLI, configuration, data models and deployment |
+| [Səbuhi Xamiyev](https://github.com/KhamiyevSebuhi) | Search, provider integration, worker isolation, retries and timeouts |
+| [Aqil Əsgərov](https://github.com/agilasgarli-sys) | Caching, validation, offline fixtures and Streamlit UI |
+
+The course supplied the `ai/` package, the initial smoke tests, sample questions and `demo_ai.py`. The report and slides use the course templates. See the [original course notes](COURSE_NOTES.md) for the submission context.
+
+## Implementation guide
+
+[Live research](#live-research) · [Configuration](#configuration) · [Tests](#tests-and-quality) · [Docker](#docker) · [Deployment](docs/DEPLOY_RENDER.md)
 
 ## Live research
 
@@ -128,13 +128,15 @@ All application values are defined in `researcher/config.py` and shown in `.env.
 | RESEARCH_MAX_RESULTS | 3 | Per-source result cap |
 | RESEARCH_LOG_LEVEL | INFO | DEBUG, INFO, WARNING, ERROR, CRITICAL |
 
-Retries apply to network/unknown provider failures, HTTP 429 and 5xx; permanent 4xx responses are not retried. `Retry-After` supports seconds and HTTP dates. Exhausted transport retries are not multiplied by the outer AI retry. The limiter persists across questions in one app instance; it does not coordinate independent processes.
+Retries apply to network/unknown provider failures, HTTP 429 and 5xx. Permanent 4xx responses are not retried. `Retry-After` supports seconds and HTTP dates. Exhausted transport retries are not multiplied by the outer AI retry. The limiter persists across questions in one app instance; it does not coordinate independent processes.
 
 Cache keys combine namespace, source and normalized question. Normalization ignores case, whitespace and a trailing question mark while preserving meaningful punctuation. Offline and live namespaces never mix. TTL expiry/corruption produces a miss; a disk failure does not destroy a successful answer. Expired records are not automatically evicted from disk.
 
 Diagnostics use JSON logging on stderr, separate from stdout results. Events contain lengths/counts, status and duration. Raw payloads and provider exception strings are deliberately omitted to avoid disclosing credentials or private questions.
 
 ## Tests and quality
+
+Install the test dependencies with `python -m pip install -r requirements-dev.txt`.
 
 ```bash
 python -m pytest tests --cov=researcher --cov-report=term-missing --cov-fail-under=60
@@ -144,26 +146,7 @@ python -m mypy researcher
 
 Results refreshed on 17 September 2026, Python 3.12.14 / Windows: **121 passed; 93.85% coverage**. The coverage denominator is the `researcher` application, not the supplied provider SDK wrappers. Tests cover real offline parsers, cache contracts, 429/503 retries, no 401 retry, Wikipedia summary retries, deadlines, concurrency, worker failures, missing citations and CLI behavior. The root fixture blocks external sockets but allows asyncio's loopback wakeup sockets. No API key is needed.
 
-GitHub Actions performs lint, type checking, coverage, both demos, Docker build and network-disabled Docker execution. Maintainers must set the workflow as a required branch-protection check; a workflow file alone does not configure that policy.
-
-## Parallel-vs-sequential benchmark
-
-```bash
-python -m researcher benchmark --offline --repeats 3 --output artefacts/benchmark.json
-```
-
-Five questions, three source fetches per question, three repetitions, shared request client, cache reads/writes bypassed. Scheduling order alternates. Each source has 150 ms simulated delay; Wikipedia uses two 75 ms requests. Pacing is disabled only in offline mode. Synthesis is excluded from the benchmark.
-
-| Repetition | Sequential seconds | Parallel seconds |
-|---|---:|---:|
-| 1 | 2.413 | 0.819 |
-| 2 | 2.412 | 0.795 |
-| 3 | 2.398 | 0.802 |
-| **Median** | **2.412** | **0.802** |
-
-Observed speedup: **3.01×**. No failed or empty outcomes. The slowest source is the remaining retrieval bottleneck; synchronous LLM latency can dominate the full live run. These measurements show simulated I/O overlap, not real provider performance.
-
-To measure live source fetching, omit `--offline`. Inspect `failed_or_empty` before comparing timings; failed retrieval is not an equivalent successful workload. The raw artefact includes machine information and all repetitions.
+The [CI workflow](.github/workflows/ci.yml) checks linting, types, tests, both demos and offline Docker execution. [Recorded verification](artefacts/final-verification.json) includes tool versions and coverage.
 
 ## Docker
 
@@ -175,65 +158,3 @@ docker run --rm -v research-cache:/app/.cache --env-file .env vertex-research de
 ```
 
 The image runs as a non-root user. Its default command is the complete offline demo. The host build, offline demo, doctor and container UI health checks passed; the saved log is `artefacts/docker-verification.txt`. The image is 338,510,564 bytes. PR #1 reported two successful checks before merge. Direct dependencies are pinned; the dependency set is not a complete transitive lock.
-
-## Report and defense
-
-- `report/report.pdf`: ten-page report following the supplied template's structure and styling.
-- `presentation/slides.pdf`: eleven-frame 16:9 Beamer defense deck, following the supplied template.
-- `report/contribution_statement.pdf`: **unsigned** contribution form with real member identities; actual files/PRs/commit shares must be entered before signing.
-- Editable `.tex` sources and SIL-licensed Noto fonts are included.
-- `docs/DEFENSE_GUIDE_AZ.md`: Azerbaijani walkthrough and ten-minute presentation plan.
-- `docs/REQUIREMENTS.md`: complete requirement/evidence matrix and external acceptance steps.
-
-Compile with Tectonic 0.17.0 or XeLaTeX (not pdfLaTeX, because Unicode names use fontspec):
-
-```bash
-tectonic report/report.tex
-tectonic presentation/slides.tex
-tectonic report/contribution_statement.tex
-```
-
-Alternatively, run XeLaTeX twice inside each document's directory. Keep `docs/fonts` alongside the report and presentation directories. The fonts are bundled to preserve Azerbaijani characters.
-
-## Release checklist
-
-1. Each member reviews and understands the code; use genuine branches, commits and reviewed PRs.
-2. Configure API keys and record a successful live demo; observe hosted CI. Local Docker acceptance is already recorded.
-3. Complete and sign the contribution statement using actual work and commit shares.
-4. Publish the accepted code to the team repository, protect main and push `v1.0-final`.
-5. Submit according to the instructor's current deadline and upload instructions.
-
-The original brief lists May 23, 2026; preparation occurred September 16, 2026. No Moodle submission, backdated work, commit balance or signature is implied.
-
-## Course materials
-
-The course supplied `ai/`, its smoke tests, sample questions and `demo_ai.py`; they are unchanged.
-
-The report and slides adapt the course LaTeX templates. Noto fonts retain their included SIL Open Font License. See the report references for Python asyncio, HTTPX transports and pytest documentation used in the design.
-
-## Live benchmark and container UI
-
-The opt-in `python scripts/live_benchmark.py` uses five topical queries against real Wikipedia/arXiv, with the same pacing and cache bypass in both modes. It does not call an LLM or web-search provider. The latest single repetition took 19.656 s sequential and 19.288 s parallel (1.02×), with zero failed/empty outcomes. Network variation and provider pacing dominate; this is not a universal speedup claim. See `artefacts/live-benchmark.json`. The earlier 3.01× result is a separate simulated three-source scheduling experiment.
-
-```bash
-docker run --rm -p 127.0.0.1:8501:8501 --entrypoint python vertex-research -m streamlit run researcher/web_ui.py --global.developmentMode false --server.address 0.0.0.0 --browser.gatherUsageStats false
-```
-
-Add `--env-file .env` before the image name for live mode. The image now contains UI dependencies and exposes port 8501. Its build/run and container UI health passed. The image is 338,510,564 bytes (about 322.8 MiB); no <=250 MB bonus is claimed. The local browser workflow and automated UI tests also passed. Live Gemini and PR checks passed; main branch protection still requires maintainer confirmation.
-
-## Final handover
-
-Live site: https://vertex-research-assistant.onrender.com/
-
-- [Problems and solutions](docs/PROBLEMS_AND_SOLUTIONS.md)
-- [Current verification](artefacts/final-verification.json)
-- [Remaining team actions](HANDOVER_STATUS.md)
-- [Submission file tree](PROJECT_TREE.md)
-
-Older benchmark and Docker artefacts retain their original measurement context; they are not new measurements of the hosted service.
-
-## Team contribution account
-
-The coordinator reports approximately 90% joint working sessions, with implementation commits submitted through Yaqub's computer/account. Completed responsibility allocation according to that account: Yaqub — CLI/core/config/models and integration/deploy; Səbuhi — service/worker/resilience/search/bonuses; Aqil — cache/validation/offline/UI and acceptance/document consistency. This is a team-reported allocation, not independently verified sole authorship or proof of individual test execution.
-
-Verified main@fdfcb60: Yaqub 7/9 commits (77.78%), Səbuhi 2/9 (22.22%, both PR #1/#2 merges), Aqil 0/9 (0%). All non-merge commits are under Yaqub's identity. Git counts do not measure labor share. Refresh this snapshot after further merges. See the filled contribution statement; each member must confirm/correct their account and sign personally. The instructor decides whether centralized commits satisfy contribution requirements.
