@@ -7,4 +7,5 @@ respx==0.22.0
 ruff==0.14.1
 mypy==1.18.2
 
-##
+# Keep the type stubs compatible with mypy's Python 3.11 target.
+rpds-py==2026.9.1
